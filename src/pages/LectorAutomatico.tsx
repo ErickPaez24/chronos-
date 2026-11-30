@@ -15,8 +15,26 @@ import { collection, query, where, orderBy, onSnapshot, addDoc, serverTimestamp 
  */
 
 const READER_URL = 'ws://127.0.0.1:21187/fps';
-const MATCH_THRESHOLD = 60;
+const MATCH_THRESHOLD = 70;
+const MIN_SCORE_MARGIN = 10;
 const COOLDOWN_MS = 60_000;
+
+function localDayKey(d = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function startOfLocalTodayMs(): number {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function nextPunchType(lastType?: string): string {
+  if (lastType === 'ENTRADA') return 'SALIDA';
+  if (lastType === 'ALMUERZO_IN') return 'ALMUERZO_OUT';
+  if (lastType === 'ALMUERZO_OUT') return 'SALIDA';
+  return 'ENTRADA';
+}
 
 type Emp = { id: string; name: string; template: string };
 type Msg = { workmsg: number; retmsg: number; data1: string };
@@ -96,9 +114,10 @@ export default function LectorAutomatico() {
   const [log, setLog] = useState<LogItem[]>([]);
   const [empCount, setEmpCount] = useState(0);
   const [clock, setClock] = useState(new Date());
+  const [dayKey, setDayKey] = useState(() => localDayKey());
 
   const emps = useRef<Emp[]>([]);
-  const ponchesHoy = useRef<{ userId: string; type: string }[]>([]);
+  const ponchesHoy = useRef<{ userId: string; type: string; tsMillis: number }[]>([]);
   const lastSeen = useRef(new Map<string, number>());
 
   const addLog = (text: string, ok: boolean) =>
@@ -110,7 +129,12 @@ export default function LectorAutomatico() {
   };
 
   useEffect(() => {
-    const id = setInterval(() => setClock(new Date()), 1000);
+    const id = setInterval(() => {
+      const now = new Date();
+      setClock(now);
+      const nextKey = localDayKey(now);
+      setDayKey((prev) => (prev === nextKey ? prev : nextKey));
+    }, 1000);
     return () => clearInterval(id);
   }, []);
 
@@ -125,15 +149,23 @@ export default function LectorAutomatico() {
     });
   }, []);
 
-  // Ponches de hoy (para decidir ENTRADA / SALIDA).
+  // Ponches de hoy (para decidir ENTRADA / SALIDA). Se renueva al cambiar de día.
   useEffect(() => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
+    const todayMs = today.getTime();
     const q = query(collection(db, 'ponches'), where('timestamp', '>=', today), orderBy('timestamp', 'desc'));
     return onSnapshot(q, (snap) => {
-      ponchesHoy.current = snap.docs.map((d) => d.data() as any);
+      ponchesHoy.current = snap.docs
+        .map((d) => {
+          const data = d.data() as any;
+          const tsMillis = typeof data.timestamp?.toMillis === 'function' ? data.timestamp.toMillis() : Date.now();
+          return { userId: data.userId as string, type: data.type as string, tsMillis };
+        })
+        .filter((p) => p.tsMillis >= todayMs)
+        .sort((a, b) => b.tsMillis - a.tsMillis);
     });
-  }, []);
+  }, [dayKey]);
 
   // Bucle del lector: conectar, capturar, identificar, ponchar, repetir.
   useEffect(() => {
@@ -149,10 +181,12 @@ export default function LectorAutomatico() {
         return;
       }
       lastSeen.current.set(emp.id, now);
-      const last = ponchesHoy.current.find((p) => p.userId === emp.id);
-      let tipo = 'ENTRADA';
-      if (last?.type === 'ENTRADA') tipo = 'SALIDA';
-      else if (last?.type === 'ALMUERZO_IN') tipo = 'ALMUERZO_OUT';
+      const todayMs = startOfLocalTodayMs();
+      const last = ponchesHoy.current
+        .filter((p) => p.userId === emp.id && p.tsMillis >= todayMs)
+        .sort((a, b) => b.tsMillis - a.tsMillis)[0];
+      const tipo = nextPunchType(last?.type);
+      ponchesHoy.current = [{ userId: emp.id, type: tipo, tsMillis: now }, ...ponchesHoy.current];
       await addDoc(collection(db, 'ponches'), {
         userId: emp.id,
         type: tipo,
@@ -189,11 +223,20 @@ export default function LectorAutomatico() {
           }
           let best: Emp | null = null;
           let score = 0;
+          let secondScore = 0;
           for (const e of list) {
             const m = await reader.match(e.template, cap.data1);
-            if (m.retmsg > score) { score = m.retmsg; best = e; }
+            if (m.retmsg < 0) continue;
+            if (m.retmsg > score) {
+              secondScore = score;
+              score = m.retmsg;
+              best = e;
+            } else if (m.retmsg > secondScore) {
+              secondScore = m.retmsg;
+            }
           }
-          if (best && score >= MATCH_THRESHOLD) {
+          const isClearWinner = list.length === 1 || score - secondScore >= MIN_SCORE_MARGIN;
+          if (best && score >= MATCH_THRESHOLD && isClearWinner) {
             try {
               await punch(best, score);
             } catch (err: any) {
@@ -201,6 +244,10 @@ export default function LectorAutomatico() {
               show(false, 'Error guardando el ponche', String(err?.message || err));
               addLog(`ERROR guardando ponche de ${best.name}`, false);
             }
+          } else if (best && score >= MATCH_THRESHOLD && !isClearWinner) {
+            beep(500, 250, 2);
+            show(false, 'Huella ambigua, intente de nuevo', 'Coloque el dedo firme y centrado');
+            addLog(`Huella ambigua: ${best.name} (${score}) vs 2do (${secondScore})`, false);
           } else {
             beep(500, 250, 2);
             show(false, 'Huella no reconocida', 'Intente de nuevo');

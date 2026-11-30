@@ -140,16 +140,19 @@ type Template struct {
 	Template string `json:"template"`
 }
 
-// Identify busca la plantilla con mayor puntaje (1:N).
-func (r *Reader) Identify(captured string, list []Template) (best *Template, score int, err error) {
+// Identify busca la plantilla con mayor puntaje (1:N) y devuelve también el segundo mejor puntaje.
+func (r *Reader) Identify(captured string, list []Template) (best *Template, score int, secondScore int, err error) {
 	for i := range list {
 		s, err := r.Match(list[i].Template, captured)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, 0, err
 		}
 		if s > score {
+			secondScore = score
 			score, best = s, &list[i]
+		} else if s > secondScore {
+			secondScore = s
 		}
 	}
-	return best, score, nil
+	return best, score, secondScore, nil
 }

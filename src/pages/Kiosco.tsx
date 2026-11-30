@@ -31,6 +31,10 @@ export default function Kiosco() {
   const [message, setMessage] = useState('');
   
   const [ponchesHoy, setPonchesHoy] = useState<any[]>([]);
+  const [dayKey, setDayKey] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  });
   const pinStatus = masterPinStatus();
 
   useEffect(() => {
@@ -39,18 +43,36 @@ export default function Kiosco() {
   }, []);
 
   useEffect(() => {
+    const id = setInterval(() => {
+      const d = new Date();
+      const next = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+      setDayKey((prev) => (prev === next ? prev : next));
+    }, 30000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
     const today = new Date();
     today.setHours(0,0,0,0);
+    const todayMs = today.getTime();
     const pq = query(
       collection(db, 'ponches'), 
       where('timestamp', '>=', today),
       orderBy('timestamp', 'desc')
     );
     const unsubP = onSnapshot(pq, (snap) => {
-      setPonchesHoy(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+      const list = snap.docs
+        .map(doc => {
+          const data = doc.data() as any;
+          const tsMillis = typeof data.timestamp?.toMillis === 'function' ? data.timestamp.toMillis() : Date.now();
+          return { id: doc.id, ...data, tsMillis };
+        })
+        .filter(p => p.tsMillis >= todayMs)
+        .sort((a, b) => b.tsMillis - a.tsMillis);
+      setPonchesHoy(list);
     });
     return () => unsubP();
-  }, []);
+  }, [dayKey]);
 
   // Regresar automáticamente a la pantalla de huella (Lirox) tras 60s de inactividad
   useEffect(() => {
@@ -71,12 +93,19 @@ export default function Kiosco() {
   };
 
   const registerPunch = async (uid: string, name: string) => {
-    const lastPunch = ponchesHoy.find(p => p.userId === uid);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const todayMs = today.getTime();
+    const lastPunch = ponchesHoy
+      .filter(p => p.userId === uid && (p.tsMillis ?? todayMs) >= todayMs)
+      .sort((a, b) => (b.tsMillis ?? 0) - (a.tsMillis ?? 0))[0];
     let tipo = 'ENTRADA';
     if (lastPunch && lastPunch.type === 'ENTRADA') {
       tipo = 'SALIDA';
     } else if (lastPunch && lastPunch.type === 'ALMUERZO_IN') {
       tipo = 'ALMUERZO_OUT';
+    } else if (lastPunch && lastPunch.type === 'ALMUERZO_OUT') {
+      tipo = 'SALIDA';
     }
 
     await addDoc(collection(db, 'ponches'), {

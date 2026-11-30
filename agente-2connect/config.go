@@ -27,7 +27,7 @@ func defaultConfig() *Config {
 		ServerURL:       "",
 		ReaderURL:       "ws://127.0.0.1:21187/fps",
 		DeviceName:      "lector2connect",
-		MatchThreshold:  60,
+		MatchThreshold:  70,
 		CooldownSeconds: 60,
 		RefreshMinutes:  5,
 		Beep:            true,
@@ -61,7 +61,7 @@ func loadConfig() (*Config, error) {
 		cfg.ReaderURL = defaultConfig().ReaderURL
 	}
 	if cfg.MatchThreshold <= 0 {
-		cfg.MatchThreshold = 60
+		cfg.MatchThreshold = 70
 	}
 	if cfg.RefreshMinutes <= 0 {
 		cfg.RefreshMinutes = 5

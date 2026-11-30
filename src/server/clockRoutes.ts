@@ -118,8 +118,10 @@ export function registerClockRoutes(app: Express) {
         return userId;
       };
 
-      // Conteo de ponches ya guardados por usuario/día (para asignar el tipo).
+      // Último ponche y conteo ya guardados por usuario/día (deduplicados por docId).
       const dayCounts = new Map<string, number>();
+      const lastPunchByUserDay = new Map<string, { ts: number; type: string }>();
+      const seenDocIds = new Set<string>();
       const loadedDays = new Set<string>();
       const loadDay = async (day: string, from: Date) => {
         if (loadedDays.has(day)) return;
@@ -132,9 +134,17 @@ export function registerClockRoutes(app: Express) {
           .where("timestamp", "<=", end)
           .get();
         for (const d of snap.docs) {
+          if (seenDocIds.has(d.id)) continue;
+          seenDocIds.add(d.id);
           const data = d.data();
-          const k = `${data.userId}|${dayKey((data.timestamp as Timestamp).toDate())}`;
+          const ts = (data.timestamp as Timestamp).toDate();
+          const k = `${data.userId}|${dayKey(ts)}`;
           dayCounts.set(k, (dayCounts.get(k) || 0) + 1);
+          const prev = lastPunchByUserDay.get(k);
+          const tsMs = ts.getTime();
+          if (!prev || tsMs >= prev.ts) {
+            lastPunchByUserDay.set(k, { ts: tsMs, type: String(data.type || "").toUpperCase() });
+          }
         }
       };
 
@@ -166,7 +176,21 @@ export function registerClockRoutes(app: Express) {
         }
         const key = `${userId}|${day}`;
         const n = dayCounts.get(key) || 0;
-        const type = sequence[Math.min(n, sequence.length - 1)];
+        const lastPunch = lastPunchByUserDay.get(key);
+        let type: string;
+        if (sequence.length > 2) {
+          type = sequence[Math.min(n, sequence.length - 1)];
+        } else if (!lastPunch) {
+          type = sequence[0] || "ENTRADA";
+        } else if (lastPunch.type === "ENTRADA") {
+          type = "SALIDA";
+        } else if (lastPunch.type === "ALMUERZO_IN") {
+          type = "ALMUERZO_OUT";
+        } else if (lastPunch.type === "ALMUERZO_OUT") {
+          type = "SALIDA";
+        } else {
+          type = "ENTRADA";
+        }
         await ref.create({
           userId,
           type,
@@ -174,6 +198,7 @@ export function registerClockRoutes(app: Express) {
           notes: p.userId ? "Lector USB 2Connect" : "Reloj biométrico",
         });
         dayCounts.set(key, n + 1);
+        lastPunchByUserDay.set(key, { ts: p.timestamp.getTime(), type });
         saved++;
       }
 

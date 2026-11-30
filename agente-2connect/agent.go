@@ -273,13 +273,19 @@ func readLoop(cfg *Config, st *state, r *Reader) {
 			beepFail()
 			continue
 		}
-		best, score, err := r.Identify(captured, list)
+		best, score, secondScore, err := r.Identify(captured, list)
 		if err != nil {
 			logf("Error comparando huella: %v", err)
 			return
 		}
 		if best == nil || score < cfg.MatchThreshold {
 			logf("Huella NO reconocida (mejor puntaje %d, mínimo %d)", score, cfg.MatchThreshold)
+			beepFail()
+			time.Sleep(time.Second)
+			continue
+		}
+		if len(list) > 1 && score-secondScore < 10 {
+			logf("Huella ambigua: %s (%d) vs 2do (%d)", best.Name, score, secondScore)
 			beepFail()
 			time.Sleep(time.Second)
 			continue
@@ -377,13 +383,15 @@ func testReader(cfg *Config) {
 		return
 	}
 	r.trace = nil
-	best, score, err := r.Identify(captured, t)
+	best, score, secondScore, err := r.Identify(captured, t)
 	if err != nil {
 		fmt.Println("   Error comparando:", err)
 		return
 	}
-	if best != nil && score >= cfg.MatchThreshold {
-		fmt.Printf("4) RECONOCIDO: %s (puntaje %d). La prueba NO registra ponche.\n", best.Name, score)
+	if best != nil && score >= cfg.MatchThreshold && (len(t) == 1 || score-secondScore >= 10) {
+		fmt.Printf("4) RECONOCIDO: %s (puntaje %d, 2do %d). La prueba NO registra ponche.\n", best.Name, score, secondScore)
+	} else if best != nil && score >= cfg.MatchThreshold {
+		fmt.Printf("4) Huella ambigua: %s (%d) vs 2do (%d).\n", best.Name, score, secondScore)
 	} else {
 		fmt.Printf("4) No reconocido (mejor puntaje %d, mínimo %d).\n", score, cfg.MatchThreshold)
 	}

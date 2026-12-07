@@ -69,21 +69,30 @@ export function startOfLocalDayUtc(timeZone: string, reference = new Date()): Da
   return guess;
 }
 
-export function localDayUpperBound9Am(timeZone: string, reference = new Date()): Date {
+/** Día de la semana local en `timeZone` (0 = domingo ... 6 = sábado). */
+export function localWeekday(timeZone: string, reference = new Date()): number {
+  const name = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short" }).format(reference);
+  return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(name);
+}
+
+/**
+ * Instante UTC correspondiente a la hora local `hhmm` (HH:mm) del día de `reference` en `timeZone`.
+ */
+export function localTimeOnDay(timeZone: string, hhmm: string, reference = new Date()): Date {
   const start = startOfLocalDayUtc(timeZone, reference);
-  const nineAmMinutes = 8 * 60 + 15; // 08:15 AM corte del reporte
+  const targetMinutes = parseTimeLimitToMinutes(hhmm);
   let low = start.getTime();
   let high = low + 36 * 60 * 60 * 1000;
 
   while (high - low > 60_000) {
     const mid = Math.floor((low + high) / 2);
     const mins = minutesSinceLocalMidnight(new Date(mid), timeZone);
-    if (mins < nineAmMinutes) {
+    if (mins < targetMinutes && todayDateKey(timeZone, new Date(mid)) === todayDateKey(timeZone, start)) {
       low = mid;
     } else {
       high = mid;
     }
   }
 
-  return new Date(high);
+  return new Date(Math.floor(high / 60_000) * 60_000);
 }

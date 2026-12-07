@@ -1,14 +1,37 @@
-name: Daily Attendance Report (9:00 AM)
+name: Daily Attendance Report (L-V 8:17 AM, Sáb 9:15 AM)
 
+# Hora de República Dominicana = UTC-4 (sin horario de verano).
+#   Lunes a viernes: correo a las 8:17 AM  (12:17 UTC)
+#   Sábado:          correo a las 9:15 AM  (13:15 UTC)
+#   Domingo:         sin reporte
+#
+# GitHub Actions suele retrasar los cron programados (a veces horas). Por eso se
+# disparan varios jobs ANTES de la hora: el primero que arranca espera hasta la
+# hora exacta y envía; los demás detectan el bloqueo en Firestore
+# (reportLogs/{fecha}) y no duplican el correo.
 on:
   schedule:
-    # 13:00 UTC = 09:00 AM hora de República Dominicana (UTC-4)
-    - cron: '0 13 * * *'
+    # Lunes a viernes (5:47, 6:47, 7:47, 8:17 hora RD)
+    - cron: '47 9 * * 1-5'
+    - cron: '47 10 * * 1-5'
+    - cron: '47 11 * * 1-5'
+    - cron: '17 12 * * 1-5'
+    # Sábado (6:45, 7:45, 8:45, 9:15 hora RD)
+    - cron: '45 10 * * 6'
+    - cron: '45 11 * * 6'
+    - cron: '45 12 * * 6'
+    - cron: '15 13 * * 6'
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Enviar ahora aunque ya se haya enviado hoy'
+        type: boolean
+        default: false
 
 jobs:
   send-report:
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -35,4 +58,5 @@ jobs:
           REPORT_EMAIL_TO: ${{ secrets.REPORT_EMAIL_TO }}
           REPORT_TIMEZONE: ${{ secrets.REPORT_TIMEZONE }}
           PUNCTUAL_TIME_LIMIT: ${{ secrets.PUNCTUAL_TIME_LIMIT }}
+          REPORT_FORCE: ${{ inputs.force && 'true' || 'false' }}
         run: npx tsx src/server/scripts/sendAttendanceCron.ts

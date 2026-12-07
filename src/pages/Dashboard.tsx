@@ -88,8 +88,9 @@ export default function Dashboard() {
         arrivedUsers.add(p.userId);
         if (!entryTimeByUser[p.userId]) {
           entryTimeByUser[p.userId] = time;
-          // Considerar tardanza si es después de las 08:15 AM
-          if (h > 8 || (h === 8 && m > 7)) {
+          // Tardanza: después de las 08:07 (L-V) o de las 09:07 (sábado)
+          const startHour = time.getDay() === 6 ? 9 : 8;
+          if (h > startHour || (h === startHour && m > 7)) {
             tardanzasCount++;
           }
         }
@@ -1049,8 +1050,8 @@ function ReporteDiarioTab() {
         <div className="px-6 py-5 border-b border-neutral-100">
           <h3 className="font-semibold text-lg text-neutral-900">Reporte de puntualidad por correo</h3>
           <p className="text-sm text-neutral-500 mt-1">
-            Envío automático a las <strong>8:15 AM</strong> (cron: {health?.scheduler?.cron ?? '15 8 * * *'}) con empleados
-            puntuales, tardanzas y ausentes antes de las 8:15.
+            Envío automático de <strong>lunes a viernes a las 8:17 AM</strong> y los <strong>sábados a las 9:15 AM</strong>
+            (cron: {health?.scheduler?.cron ?? '17 8 * * 1-5 | 15 9 * * 6'}) con empleados puntuales, tardanzas y ausentes.
           </p>
         </div>
         <div className="p-6 space-y-4">
@@ -1081,7 +1082,7 @@ function ReporteDiarioTab() {
             Enviar Reporte de Puntualidad por Correo Ahora
           </button>
           <p className="text-xs text-neutral-500">
-            Hora límite puntual por defecto: 08:07 (<code>PUNCTUAL_TIME_LIMIT</code> en .env).
+            Hora límite puntual: 08:07 de lunes a viernes y 09:07 los sábados (<code>PUNCTUAL_TIME_LIMIT</code> / <code>PUNCTUAL_TIME_LIMIT_SATURDAY</code> en .env).
           </p>
         </div>
       </div>

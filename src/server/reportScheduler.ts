@@ -1,15 +1,15 @@
 import cron, { type ScheduledTask } from "node-cron";
-import { getCronExpression } from "./config/reportEnv.ts";
-import { sendDailyAttendanceReport } from "./services/attendanceReportService.ts";
+import { getCronExpressions, getReportTimezone } from "./config/reportEnv.ts";
+import { sendScheduledAttendanceReportOnce } from "./services/attendanceReportService.ts";
 
-let scheduledTask: ScheduledTask | null = null;
+let scheduledTasks: ScheduledTask[] = [];
 let lastRunError: string | null = null;
 let lastRunAt: Date | null = null;
 
 export function getReportSchedulerStatus() {
   return {
-    running: Boolean(scheduledTask),
-    cron: getCronExpression(),
+    running: scheduledTasks.length > 0,
+    cron: getCronExpressions().join(" | "),
     lastRunAt: lastRunAt?.toISOString() ?? null,
     lastRunError,
   };
@@ -17,7 +17,10 @@ export function getReportSchedulerStatus() {
 
 async function runScheduledReport(): Promise<void> {
   try {
-    await sendDailyAttendanceReport();
+    const result = await sendScheduledAttendanceReportOnce();
+    if (result.status === "skipped") {
+      console.log(`[reportScheduler] Omitido: ${result.reason}`);
+    }
     lastRunError = null;
     lastRunAt = new Date();
   } catch (error) {
@@ -28,27 +31,29 @@ async function runScheduledReport(): Promise<void> {
 }
 
 export function startReportScheduler(): void {
-  if (scheduledTask) return;
+  if (scheduledTasks.length) return;
 
-  const expression = getCronExpression();
-  if (!cron.validate(expression)) {
-    throw new Error(`Expresión cron inválida: ${expression}`);
+  const expressions = getCronExpressions();
+  for (const expression of expressions) {
+    if (!cron.validate(expression)) {
+      throw new Error(`Expresión cron inválida: ${expression}`);
+    }
   }
 
-  scheduledTask = cron.schedule(
-    expression,
-    () => {
-      void runScheduledReport();
-    },
-    {
-      timezone: process.env.REPORT_TIMEZONE?.trim() || "America/Santo_Domingo",
-    },
+  scheduledTasks = expressions.map((expression) =>
+    cron.schedule(
+      expression,
+      () => {
+        void runScheduledReport();
+      },
+      { timezone: getReportTimezone() },
+    ),
   );
 
-  console.log(`[reportScheduler] Programado: "${expression}"`);
+  console.log(`[reportScheduler] Programado: ${expressions.map((e) => `"${e}"`).join(", ")}`);
 }
 
 export function stopReportScheduler(): void {
-  scheduledTask?.stop();
-  scheduledTask = null;
+  for (const task of scheduledTasks) task.stop();
+  scheduledTasks = [];
 }

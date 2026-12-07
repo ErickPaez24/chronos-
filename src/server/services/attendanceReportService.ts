@@ -1,15 +1,17 @@
 import type { DocumentData, Firestore, Timestamp } from "firebase-admin/firestore";
 import { getAdminFirestore } from "../firebaseAdmin.ts";
 import {
-  getPunctualTimeLimit,
+  getDailyReportSchedule,
   getReportTimezone,
+  type DailyReportSchedule,
 } from "../config/reportEnv.ts";
 import { buildPunctualityReportHtml } from "../templates/punctualityReportHtml.ts";
 import { sendAttendanceReportEmail } from "./mailService.ts";
 import {
   formatDateInZone,
   formatTimeInZone,
-  localDayUpperBound9Am,
+  localTimeOnDay,
+  localWeekday,
   minutesSinceLocalMidnight,
   parseTimeLimitToMinutes,
   startOfLocalDayUtc,
@@ -26,6 +28,7 @@ export type ReportEmployeeRow = {
 export type AttendanceReportPayload = {
   dateLabel: string;
   punctualLimitLabel: string;
+  cutoffLabel: string;
   generatedAtLabel: string;
   summary: { onTime: number; late: number; absent: number };
   onTime: ReportEmployeeRow[];
@@ -115,9 +118,10 @@ async function fetchEntradaPunchesForMorning(
   db: Firestore,
   timeZone: string,
   reference: Date,
+  cutoffTime: string,
 ): Promise<PoncheRecord[]> {
   const dayStart = startOfLocalDayUtc(timeZone, reference);
-  const nineAm = localDayUpperBound9Am(timeZone, reference);
+  const nineAm = localTimeOnDay(timeZone, cutoffTime, reference);
   const dateKey = todayDateKey(timeZone, reference);
 
   const byRange = await db
@@ -177,7 +181,7 @@ function firstEntradaByUser(punches: PoncheRecord[]): Map<string, Date> {
 export function buildAttendanceReport(
   users: UserRecord[],
   firstEntry: Map<string, Date>,
-  options: { timeZone: string; punctualLimit: string; reference?: Date },
+  options: { timeZone: string; punctualLimit: string; cutoffTime?: string; reference?: Date },
 ): AttendanceReportPayload {
   const { timeZone, punctualLimit } = options;
   const reference = options.reference ?? new Date();
@@ -217,6 +221,7 @@ export function buildAttendanceReport(
   return {
     dateLabel: formatDateInZone(reference, timeZone),
     punctualLimitLabel: punctualLimit,
+    cutoffLabel: options.cutoffTime ?? punctualLimit,
     generatedAtLabel: formatTimeInZone(reference, timeZone),
     summary: {
       onTime: onTime.length,
@@ -229,20 +234,26 @@ export function buildAttendanceReport(
   };
 }
 
+/** Horario aplicable al día local de `reference` (null en domingo). */
+export function getScheduleForDay(reference = new Date()): DailyReportSchedule | null {
+  return getDailyReportSchedule(localWeekday(getReportTimezone(), reference));
+}
+
 export async function generateAttendanceReportPayload(
   reference = new Date(),
 ): Promise<AttendanceReportPayload> {
   const timeZone = getReportTimezone();
-  const punctualLimit = getPunctualTimeLimit();
+  const schedule = getScheduleForDay(reference) ?? getDailyReportSchedule(1)!;
   const db = getAdminFirestore();
 
   const users = await fetchActiveUsers(db);
-  const punches = await fetchEntradaPunchesForMorning(db, timeZone, reference);
+  const punches = await fetchEntradaPunchesForMorning(db, timeZone, reference, schedule.sendTime);
   const firstEntry = firstEntradaByUser(punches);
 
   return buildAttendanceReport(users, firstEntry, {
     timeZone,
-    punctualLimit,
+    punctualLimit: schedule.punctualLimit,
+    cutoffTime: schedule.sendTime,
     reference,
   });
 }
@@ -253,4 +264,49 @@ export async function sendDailyAttendanceReport(reference = new Date()): Promise
   const subject = `Chronos — Reporte de puntualidad (${payload.dateLabel})`;
   await sendAttendanceReportEmail(subject, html);
   return payload;
+}
+
+export type ScheduledSendResult =
+  | { status: "sent"; payload: AttendanceReportPayload }
+  | { status: "skipped"; reason: string };
+
+/**
+ * Envío automático: solo una vez por día (bloqueo en Firestore `reportLogs/{fecha}`),
+ * nunca en domingo y nunca antes de la hora de envío del día.
+ * Permite tener varios disparadores (GitHub Actions, servidor, cron externo) sin duplicar correos.
+ */
+export async function sendScheduledAttendanceReportOnce(
+  reference = new Date(),
+): Promise<ScheduledSendResult> {
+  const timeZone = getReportTimezone();
+  const schedule = getScheduleForDay(reference);
+  if (!schedule) return { status: "skipped", reason: "Domingo: no hay reporte." };
+
+  const sendAt = localTimeOnDay(timeZone, schedule.sendTime, reference);
+  if (reference < sendAt) {
+    return { status: "skipped", reason: `Todavía no son las ${schedule.sendTime}.` };
+  }
+
+  const dateKey = todayDateKey(timeZone, reference);
+  const lockRef = getAdminFirestore().collection("reportLogs").doc(dateKey);
+  try {
+    await lockRef.create({ status: "sending", startedAt: new Date() });
+  } catch (error) {
+    const code = (error as { code?: number }).code;
+    if (code === 6) {
+      // ALREADY_EXISTS: otro disparador ya envió (o está enviando) el reporte de hoy.
+      return { status: "skipped", reason: `El reporte del ${dateKey} ya fue enviado.` };
+    }
+    throw error;
+  }
+
+  try {
+    const payload = await sendDailyAttendanceReport(reference);
+    await lockRef.set({ status: "sent", sentAt: new Date(), summary: payload.summary }, { merge: true });
+    return { status: "sent", payload };
+  } catch (error) {
+    // Liberar el bloqueo para que un disparador posterior pueda reintentar.
+    await lockRef.delete().catch(() => undefined);
+    throw error;
+  }
 }

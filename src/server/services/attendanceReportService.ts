@@ -44,6 +44,7 @@ type PoncheRecord = {
   userId: string;
   type: string;
   at: Date;
+  manual: boolean;
 };
 
 function readString(data: Record<string, unknown>, keys: string[]): string {
@@ -98,7 +99,7 @@ function mapPonche(data: DocumentData): PoncheRecord | null {
     toDate(data.date);
   if (!at) return null;
 
-  return { userId, type, at };
+  return { userId, type, at, manual: data.manual === true };
 }
 
 async function fetchActiveUsers(db: Firestore): Promise<UserRecord[]> {
@@ -163,12 +164,14 @@ async function fetchEntradaPunchesForMorning(
   return list;
 }
 
-function firstEntradaByUser(punches: PoncheRecord[]): Map<string, Date> {
-  const map = new Map<string, Date>();
+type FirstEntry = { at: Date; manual: boolean };
+
+function firstEntradaByUser(punches: PoncheRecord[]): Map<string, FirstEntry> {
+  const map = new Map<string, FirstEntry>();
   for (const punch of punches) {
     const existing = map.get(punch.userId);
-    if (!existing || punch.at < existing) {
-      map.set(punch.userId, punch.at);
+    if (!existing || punch.at < existing.at) {
+      map.set(punch.userId, { at: punch.at, manual: punch.manual });
     }
   }
   return map;
@@ -176,7 +179,7 @@ function firstEntradaByUser(punches: PoncheRecord[]): Map<string, Date> {
 
 export function buildAttendanceReport(
   users: UserRecord[],
-  firstEntry: Map<string, Date>,
+  firstEntry: Map<string, Date | FirstEntry>,
   options: { timeZone: string; punctualLimit: string; reference?: Date },
 ): AttendanceReportPayload {
   const { timeZone, punctualLimit } = options;
@@ -188,7 +191,9 @@ export function buildAttendanceReport(
   const absent: ReportEmployeeRow[] = [];
 
   for (const user of users) {
-    const entry = firstEntry.get(user.id);
+    const raw = firstEntry.get(user.id);
+    const entry = raw instanceof Date ? raw : raw?.at;
+    const isManual = !(raw instanceof Date) && raw?.manual === true;
     const base = {
       id: user.id,
       name: user.name,
@@ -201,7 +206,7 @@ export function buildAttendanceReport(
     }
 
     const entryMinutes = minutesSinceLocalMidnight(entry, timeZone);
-    const label = formatTimeInZone(entry, timeZone);
+    const label = formatTimeInZone(entry, timeZone) + (isManual ? " (registro manual)" : "");
 
     if (entryMinutes <= limitMinutes) {
       onTime.push({ ...base, entryTimeLabel: label });

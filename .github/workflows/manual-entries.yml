@@ -1,0 +1,50 @@
+name: Registrar entradas manuales (caída del kiosco)
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Fecha (YYYY-MM-DD)'
+        required: true
+      time:
+        description: 'Hora de llegada certificada (HH:mm, 24 h)'
+        required: true
+      supervisor:
+        description: 'Supervisor que certifica'
+        required: true
+      reason:
+        description: 'Motivo'
+        required: true
+        default: 'Kiosco fuera de servicio (error del servidor)'
+      user_ids:
+        description: 'IDs de empleados separados por coma (vacío = todos los activos sin entrada)'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Solo simular'
+        type: boolean
+        default: true
+
+jobs:
+  register:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - run: npm ci
+      - name: Registrar entradas
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          FIRESTORE_DATABASE_ID: ${{ secrets.FIRESTORE_DATABASE_ID }}
+          REPORT_TIMEZONE: ${{ secrets.REPORT_TIMEZONE }}
+          MANUAL_DATE: ${{ inputs.date }}
+          MANUAL_TIME: ${{ inputs.time }}
+          MANUAL_SUPERVISOR: ${{ inputs.supervisor }}
+          MANUAL_REASON: ${{ inputs.reason }}
+          MANUAL_USER_IDS: ${{ inputs.user_ids }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: npx tsx src/server/scripts/registerManualEntries.ts

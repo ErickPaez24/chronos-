@@ -33,6 +33,25 @@ Dentro de la carpeta `ChronosKiosco` que se creó en tu Escritorio, crea un nuev
 
 ```javascript
 const { app, BrowserWindow } = require('electron');
+const fs = require('fs');
+const path = require('path');
+
+// URL del kiosco. Se puede cambiar SIN recompilar creando un archivo
+// "kiosco-url.txt" junto al .exe con la URL de producción dentro.
+const DEFAULT_URL = 'https://TU-URL-DE-PRODUCCION.run.app/kiosco';
+function getKioskUrl() {
+  const candidates = [
+    path.join(path.dirname(process.execPath), 'kiosco-url.txt'),
+    path.join(__dirname, 'kiosco-url.txt'),
+  ];
+  for (const file of candidates) {
+    try {
+      const url = fs.readFileSync(file, 'utf8').trim();
+      if (url) return url;
+    } catch (_) {}
+  }
+  return DEFAULT_URL;
+}
 
 function createWindow () {
   const mainWindow = new BrowserWindow({
@@ -45,8 +64,27 @@ function createWindow () {
     }
   });
 
-  // Aquí ponemos la URL pública de tu Kiosco
-  mainWindow.loadURL('https://ais-pre-wdqu7vmt3vygkynajfddna-82735450891.us-east5.run.app/kiosco');
+  // IMPORTANTE: usa la URL de la app PUBLICADA (Deploy en AI Studio / Cloud Run),
+  // nunca la de vista previa "ais-pre-...", que se apaga al cerrar AI Studio.
+  const KIOSK_URL = getKioskUrl();
+  mainWindow.loadURL(KIOSK_URL);
+
+  // Auto-recuperación: si el servidor responde con error (5xx) o no hay red,
+  // reintenta cada 30 segundos en lugar de quedarse en la página de error.
+  let retryTimer = null;
+  const scheduleRetry = () => {
+    if (retryTimer) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      mainWindow.loadURL(KIOSK_URL);
+    }, 30000);
+  };
+  mainWindow.webContents.on('did-navigate', (_e, _url, httpResponseCode) => {
+    if (httpResponseCode >= 500) scheduleRetry();
+  });
+  mainWindow.webContents.on('did-fail-load', (_e, errorCode, _desc, _url, isMainFrame) => {
+    if (isMainFrame && errorCode !== -3) scheduleRetry(); // -3 = navegación cancelada
+  });
 }
 
 app.whenReady().then(createWindow);

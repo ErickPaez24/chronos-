@@ -63,8 +63,8 @@ class MainActivity : FragmentActivity() {
 
         webView.addJavascriptInterface(WebAppInterface(this, webView), "AndroidAuth")
 
-        // URL COMPLETA DEL KIOSCO EN TU APLICACIÓN:
-        webView.loadUrl("https://ais-pre-wdqu7vmt3vygkynajfddna-82735450891.us-east5.run.app/kiosco") 
+        // URL COMPLETA DEL KIOSCO (app PUBLICADA en AI Studio/Cloud Run, nunca la de vista previa "ais-pre-..."):
+        webView.loadUrl("https://TU-URL-DE-PRODUCCION.run.app/kiosco") 
     }
 
     class WebAppInterface(private val activity: FragmentActivity, private val webView: WebView) {

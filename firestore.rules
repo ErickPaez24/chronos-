@@ -14,16 +14,23 @@ service cloud.firestore {
       return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); 
     }
     
-    // Admin check
-    function isBootstrappedAdmin() {
-      // Allow the initial admin user using the specific email
-      return request.auth.token.email == 'admin@chronosabc.com';
+    // Perfil del usuario autenticado (users/{uid}). Solo cuenta si está activo.
+    function me() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function hasActiveRole(role) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && me().isActive == true
+        && me().role == role;
     }
 
-    function isAdmin() { 
-      return isSignedIn() && (isBootstrappedAdmin() || (exists(/databases/$(database)/documents/users/$(request.auth.uid)) 
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "ADMIN")); 
-    }
+    // Admin: solo por rol en Firestore. (Se eliminó la excepción por correo
+    // admin@chronosabc.com: cualquiera que creara esa cuenta obtenía permisos de admin.)
+    function isAdmin() { return hasActiveRole("ADMIN"); }
+
+    // Kiosco: cuenta dedicada (rol KIOSK) que lee empleados y registra ponches en el punto de marcaje.
+    function isKiosk() { return hasActiveRole("KIOSK"); }
 
     // Is Owner
     function isOwner(uid) {
@@ -36,7 +43,7 @@ service cloud.firestore {
         return data.keys().hasAll(['username', 'role', 'name', 'isActive', 'createdAt', 'updatedAt', 'hasBiometric'])
             && (data.keys().size() == 7 || (data.keys().size() == 8 && 'usbFingerprint' in data.keys()))
             && data.username is string && data.username.size() > 0 && data.username.size() <= 100
-            && data.role is string && (data.role == "ADMIN" || data.role == "EMPLOYEE")
+            && data.role is string && (data.role == "ADMIN" || data.role == "EMPLOYEE" || data.role == "KIOSK")
             && data.name is string && data.name.size() > 0 && data.name.size() <= 100
             && data.isActive is bool
             && data.hasBiometric is bool
@@ -45,15 +52,23 @@ service cloud.firestore {
             && data.updatedAt is timestamp;
       }
 
-      allow get: if isValidId(userId);
-      allow list: if true; 
-      
+      // Antes: lectura pública (sin sesión) de todos los usuarios, incluidas las plantillas de huella.
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin() || isKiosk());
+      allow list: if isAdmin() || isKiosk();
+
       // Allow create only by admin
       allow create: if isAdmin() && isValidId(userId) && isValidUser(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      
-      // Allow update by admin or self (for hasBiometric)
-      allow update: if (isAdmin() || isOwner(userId)) && isValidId(userId) && (incoming().updatedAt == request.time || !('updatedAt' in incoming().diff(existing()).affectedKeys()))
-                    && (incoming().diff(existing()).affectedKeys().hasOnly(['name', 'isActive', 'role', 'updatedAt', 'hasBiometric', 'usbFingerprint']));
+
+      // Admin puede editar el perfil. El propio usuario solo puede cambiar su indicador de huella
+      // (antes podía cambiar su propio `role` a ADMIN o reactivarse).
+      allow update: if isValidId(userId)
+                    && incoming().role in ["ADMIN", "EMPLOYEE", "KIOSK"]
+                    && incoming().isActive is bool
+                    && (incoming().updatedAt == request.time || !('updatedAt' in incoming().diff(existing()).affectedKeys()))
+                    && (
+                      (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'isActive', 'role', 'updatedAt', 'hasBiometric', 'usbFingerprint']))
+                      || (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt', 'hasBiometric']))
+                    );
     }
 
     // Ponches Collection
@@ -67,13 +82,16 @@ service cloud.firestore {
             && ( (!('notes' in data.keys())) || (data.notes is string && data.notes.size() <= 500) );
       }
 
-      allow get: if true;
-      allow list: if true;
-      
-      // Anyone using the client app can punch their time (as the client authenticates via WebAuthn/PIN first)
-      allow create: if isValidId(poncheId) && isValidPonche(incoming()) 
-                    && incoming().timestamp == request.time;
-      
+      // Antes: lectura y escritura públicas (cualquiera sin sesión podía ponchar por cualquier empleado).
+      allow get: if isAdmin() || isKiosk() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow list: if isAdmin() || isKiosk() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      // Kiosco/admin ponchan por empleados activos; un empleado solo por sí mismo.
+      allow create: if isValidId(poncheId) && isValidPonche(incoming())
+                    && incoming().timestamp == request.time
+                    && exists(/databases/$(database)/documents/users/$(incoming().userId))
+                    && (isAdmin() || isKiosk() || (incoming().userId == request.auth.uid && me().isActive == true));
+
       allow update: if false; // Ponches are immutable
       allow delete: if false; // Cannot delete ponches
     }

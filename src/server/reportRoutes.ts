@@ -1,4 +1,5 @@
 import type { Express, Request, Response } from "express";
+import { requireAdmin } from "./auth/requireAuth.ts";
 import { isSmtpConfigured } from "./config/reportEnv.ts";
 import { getReportSchedulerStatus, startReportScheduler } from "./reportScheduler.ts";
 import { sendDailyAttendanceReport } from "./services/attendanceReportService.ts";
@@ -12,7 +13,7 @@ export function registerReportRoutes(app: Express): void {
     });
   });
 
-  app.post("/api/send-attendance-report", async (_req: Request, res: Response) => {
+  app.post("/api/send-attendance-report", requireAdmin, async (_req: Request, res: Response) => {
     try {
       const payload = await sendDailyAttendanceReport();
       res.json({

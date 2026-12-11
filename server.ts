@@ -5,19 +5,23 @@ import path from 'path';
 import { registerMasterPinRoutes } from './src/server/masterPinLoginApi.ts';
 import { bootstrapAttendanceReports, registerReportRoutes } from './src/server/reportRoutes.ts';
 import { registerClockRoutes } from './src/server/clockRoutes.ts';
+import { requireAdmin } from './src/server/auth/requireAuth.ts';
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
-  app.use(express.json());
+  app.disable('x-powered-by');
+  // Detrás de Cloud Run / un proxy: necesario para que req.ip (rate limit) sea la IP real.
+  if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? true : process.env.TRUST_PROXY);
+  app.use(express.json({ limit: '1mb' }));
   registerMasterPinRoutes(app);
   registerReportRoutes(app);
   registerClockRoutes(app);
   bootstrapAttendanceReports();
 
-  // Endpoint to download the android app folder as a zip file
-  app.get('/api/download', (req, res) => {
+  // Endpoint to download the android app folder as a zip file (solo administradores)
+  app.get('/api/download', requireAdmin, (req, res) => {
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', 'attachment; filename=ChronosABC_Android.zip');
     

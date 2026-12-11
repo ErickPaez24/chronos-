@@ -1,5 +1,6 @@
 import type { Express, Request, Response } from "express";
 import { isSmtpConfigured } from "./config/reportEnv.ts";
+import { MissingCredentialsError } from "./firebaseAdmin.ts";
 import { getReportSchedulerStatus, startReportScheduler } from "./reportScheduler.ts";
 import { sendDailyAttendanceReport } from "./services/attendanceReportService.ts";
 
@@ -23,7 +24,8 @@ export function registerReportRoutes(app: Express): void {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Error desconocido";
       console.error("[POST /api/send-attendance-report]", message);
-      res.status(500).json({ ok: false, error: message });
+      const status = error instanceof MissingCredentialsError ? error.statusCode : 500;
+      res.status(status).json({ ok: false, error: message });
     }
   });
 }

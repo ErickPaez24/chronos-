@@ -6,6 +6,12 @@ import { registerMasterPinRoutes } from './src/server/masterPinLoginApi.ts';
 import { bootstrapAttendanceReports, registerReportRoutes } from './src/server/reportRoutes.ts';
 import { registerClockRoutes } from './src/server/clockRoutes.ts';
 
+// Red de seguridad: una promesa rechazada sin manejar (p. ej. dentro de una librería)
+// no debe tumbar todo el servidor. Se registra el error y el proceso sigue vivo.
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason);
+});
+
 async function startServer() {
   const app = express();
   const PORT = 3000;
@@ -55,4 +61,7 @@ async function startServer() {
   });
 }
 
-startServer();
+startServer().catch((error) => {
+  console.error('[startServer] No se pudo iniciar el servidor:', error);
+  process.exit(1);
+});

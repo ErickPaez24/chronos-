@@ -7,6 +7,12 @@ import { bootstrapAttendanceReports, registerReportRoutes } from './src/server/r
 import { registerClockRoutes } from './src/server/clockRoutes.ts';
 import { requireAdmin } from './src/server/auth/requireAuth.ts';
 
+// Red de seguridad: una promesa rechazada sin manejar (p. ej. dentro de una librería)
+// no debe tumbar todo el servidor. Se registra el error y el proceso sigue vivo.
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason);
+});
+
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
@@ -59,4 +65,7 @@ async function startServer() {
   });
 }
 
-startServer();
+startServer().catch((error) => {
+  console.error('[startServer] No se pudo iniciar el servidor:', error);
+  process.exit(1);
+});

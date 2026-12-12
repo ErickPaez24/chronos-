@@ -1,5 +1,5 @@
 import type { DocumentData, Firestore, Timestamp } from "firebase-admin/firestore";
-import { getAdminFirestore } from "../firebaseAdmin.ts";
+import { ensureAdminCredentials, getAdminFirestore } from "../firebaseAdmin.ts";
 import {
   getPunctualTimeLimit,
   getReportTimezone,
@@ -234,6 +234,7 @@ export async function generateAttendanceReportPayload(
 ): Promise<AttendanceReportPayload> {
   const timeZone = getReportTimezone();
   const punctualLimit = getPunctualTimeLimit();
+  await ensureAdminCredentials();
   const db = getAdminFirestore();
 
   const users = await fetchActiveUsers(db);

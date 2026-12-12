@@ -38,7 +38,7 @@ const path = require('path');
 
 // URL del kiosco. Se puede cambiar SIN recompilar creando un archivo
 // "kiosco-url.txt" junto al .exe con la URL de producción dentro.
-const DEFAULT_URL = 'https://TU-URL-DE-PRODUCCION.run.app/kiosco';
+const DEFAULT_URL = 'https://chronos-abc-447360699701.us-east5.run.app/kiosco';
 function getKioskUrl() {
   const candidates = [
     path.join(path.dirname(process.execPath), 'kiosco-url.txt'),

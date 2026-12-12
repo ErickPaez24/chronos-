@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import { getAdminAuth, getAdminFirestore } from "../firebaseAdmin.ts";
+import { ensureAdminCredentials, getAdminAuth, getAdminFirestore, MissingCredentialsError } from "../firebaseAdmin.ts";
 
 export type AppRole = "ADMIN" | "EMPLOYEE" | "KIOSK";
 
@@ -20,6 +20,7 @@ export function requireRole(...roles: AppRole[]) {
       return;
     }
     try {
+      await ensureAdminCredentials();
       const decoded = await getAdminAuth().verifyIdToken(match[1]!, true);
       const snap = await getAdminFirestore().collection("users").doc(decoded.uid).get();
       const data = snap.data();
@@ -31,6 +32,10 @@ export function requireRole(...roles: AppRole[]) {
       req.authUser = { uid: decoded.uid, role, username: data?.username };
       next();
     } catch (err) {
+      if (err instanceof MissingCredentialsError) {
+        res.status(err.statusCode).json({ ok: false, error: err.message });
+        return;
+      }
       console.warn("[auth] token inválido:", err instanceof Error ? err.message : err);
       res.status(401).json({ ok: false, error: "Sesión inválida o expirada." });
     }

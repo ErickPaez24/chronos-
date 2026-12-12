@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import type { Express, Request, Response } from "express";
-import { getAdminAuth, getAdminFirestore } from "./firebaseAdmin.ts";
+import { ensureAdminCredentials, getAdminAuth, getAdminFirestore, MissingCredentialsError } from "./firebaseAdmin.ts";
 import { rateLimit } from "./auth/rateLimit.ts";
 
 /**
@@ -65,6 +65,7 @@ export function registerMasterPinRoutes(app: Express) {
           return;
         }
 
+        await ensureAdminCredentials();
         const snap = await getAdminFirestore()
           .collection("users")
           .where("username", "==", username)
@@ -83,6 +84,10 @@ export function registerMasterPinRoutes(app: Express) {
         console.warn(`[auth] PIN universal: custom token para ${username} (${userDoc.id})`);
         res.json({ ok: true, token, method: "master_pin" });
       } catch (error) {
+        if (error instanceof MissingCredentialsError) {
+          res.status(error.statusCode).json({ ok: false, error: error.message });
+          return;
+        }
         console.error("[custom-token]", error instanceof Error ? error.message : error);
         res.status(500).json({ ok: false, error: "Error interno." });
       }

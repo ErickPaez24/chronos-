@@ -1,35 +1,29 @@
-import { collection, getDocs, limit, query, where } from "firebase/firestore";
-import { db } from "./firebase";
-import {
-  getMasterPinActiveDate,
-  isMasterPinActive,
-  getReportTimezone,
-} from "../shared/auth/masterPinPolicy";
-import { validateEmployeeSecret } from "../shared/auth/validateEmployeeSecret";
-
-export function masterPinStatus() {
-  const timeZone = getReportTimezone();
-  return {
-    activeToday: isMasterPinActive(new Date(), timeZone),
-    activeDate: getMasterPinActiveDate(),
-    timeZone,
-  };
+/**
+ * PIN universal temporal: toda la validación ocurre en el servidor
+ * (/api/auth/custom-token). El navegador ya no conoce el PIN ni la fecha.
+ */
+export async function fetchMasterPinActive(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/auth/master-pin-status');
+    if (!res.ok) return false;
+    const body = (await res.json()) as { activeToday?: boolean };
+    return body.activeToday === true;
+  } catch {
+    return false;
+  }
 }
 
-export async function findUserByUsername(username: string) {
-  const normalized = username.toLowerCase().trim();
-  if (!normalized) return null;
-  const snap = await getDocs(
-    query(collection(db, "users"), where("username", "==", normalized), limit(1)),
-  );
-  if (snap.empty) return null;
-  const doc = snap.docs[0]!;
-  return { id: doc.id, data: doc.data() as Record<string, unknown> };
-}
-
-export function checkMasterPinForUser(
-  userData: Record<string, unknown>,
-  pin: string,
-): ReturnType<typeof validateEmployeeSecret> {
-  return validateEmployeeSecret(userData, pin, { timeZone: getReportTimezone() });
+/** Devuelve un custom token si el servidor acepta el PIN universal para ese usuario; si no, null. */
+export async function requestMasterPinToken(username: string, pin: string): Promise<string | null> {
+  try {
+    const res = await fetch('/api/auth/custom-token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: username.toLowerCase().trim(), pin }),
+    });
+    const body = (await res.json()) as { ok?: boolean; token?: string };
+    return body.ok && body.token ? body.token : null;
+  } catch {
+    return null;
+  }
 }

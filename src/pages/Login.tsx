@@ -1,15 +1,11 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { Fingerprint, Lock, AlertCircle, Info, User } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { signInWithCustomToken, signInWithEmailAndPassword } from 'firebase/auth';
 import { auth } from '../lib/firebase';
-import { handleFirebaseError, OperationType } from '../lib/firebase-error';
-import {
-  checkMasterPinForUser,
-  findUserByUsername,
-  masterPinStatus,
-} from '../lib/masterPinAuth';
+import { useAuth } from '../lib/AuthProvider';
+import { fetchMasterPinActive, requestMasterPinToken } from '../lib/masterPinAuth';
 
 export default function Login() {
   const navigate = useNavigate();
@@ -17,7 +13,16 @@ export default function Login() {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const pinStatus = masterPinStatus();
+  const [masterPinActive, setMasterPinActive] = useState(false);
+  const { user, role, loading: authLoading, profileError } = useAuth();
+
+  useEffect(() => {
+    void fetchMasterPinActive().then(setMasterPinActive);
+  }, []);
+
+  if (!authLoading && user && role) {
+    return <Navigate to={role === 'KIOSK' ? '/kiosco' : '/dashboard'} replace />;
+  }
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,34 +41,25 @@ export default function Login() {
       const uname = username.trim().toLowerCase();
       const email = `${uname}@chronosabc.com`;
 
-      const userRecord = await findUserByUsername(uname);
-      if (userRecord) {
-        const pinCheck = checkMasterPinForUser(userRecord.data, pin);
-        if (pinCheck.ok && pinCheck.method === 'master_pin') {
-          const res = await fetch('/api/auth/custom-token', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: uname, pin }),
-          });
-          const body = (await res.json()) as { ok: boolean; token?: string; error?: string };
-          if (!body.ok || !body.token) {
-            throw new Error(body.error || 'No se pudo validar el PIN universal.');
-          }
-          await signInWithCustomToken(auth, body.token);
-          navigate('/dashboard');
-          return;
-        }
-        if (pinCheck.ok === false && pinCheck.reason.includes('solo está activo')) {
-          throw new Error(pinCheck.reason);
-        }
+      try {
+        await signInWithEmailAndPassword(auth, email, pin);
+      } catch (err: any) {
+        // PIN universal temporal: lo valida el servidor (solo cuentas EMPLOYEE, solo el día configurado).
+        const badCredential =
+          err?.code === 'auth/invalid-credential' ||
+          err?.code === 'auth/user-not-found' ||
+          err?.code === 'auth/wrong-password';
+        const token = badCredential && masterPinActive ? await requestMasterPinToken(uname, pin) : null;
+        if (!token) throw err;
+        await signInWithCustomToken(auth, token);
       }
-
-      await signInWithEmailAndPassword(auth, email, pin);
       navigate('/dashboard');
     } catch (err: any) {
       console.error(err);
       if (err.code === 'auth/invalid-credential' || err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password') {
         setError('Usuario o PIN incorrectos.');
+      } else if (err.code === 'auth/too-many-requests') {
+        setError('Demasiados intentos. Espera unos minutos e inténtalo de nuevo.');
       } else {
         setError(err.message || 'Error al iniciar sesión.');
       }
@@ -106,14 +102,13 @@ export default function Login() {
           <div className="mb-10 text-center">
             <h2 className="text-2xl font-bold text-neutral-900">Iniciar Sesión</h2>
             <p className="text-neutral-500 mt-2">Accede con tu cuenta o biometría</p>
-            {pinStatus.activeToday ? (
+            {masterPinActive && (
               <p className="mt-3 text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
-                PIN universal activo hoy: puedes usar <strong>000000</strong> con tu usuario.
+                Hoy está activo el PIN universal temporal para empleados.
               </p>
-            ) : (
-              <p className="mt-3 text-xs text-sky-700 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2">
-                PIN universal <strong>000000</strong> habilitado el <strong>{pinStatus.activeDate}</strong>.
-              </p>
+            )}
+            {profileError && (
+              <p className="mt-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{profileError}</p>
             )}
           </div>
 
@@ -164,6 +159,7 @@ export default function Login() {
 
             <button 
               type="submit"
+              disabled={loading}
               className="w-full bg-neutral-900 hover:bg-neutral-800 text-white font-medium py-3.5 rounded-xl transition-all active:scale-[0.98] shadow-lg shadow-neutral-900/10"
             >
               Entrar

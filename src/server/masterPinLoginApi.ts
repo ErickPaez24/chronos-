@@ -1,9 +1,23 @@
+import { timingSafeEqual } from "node:crypto";
 import type { Express, Request, Response } from "express";
 import { getAdminAuth, getAdminFirestore } from "./firebaseAdmin.ts";
+import { rateLimit } from "./auth/rateLimit.ts";
 
-const MASTER_PIN = process.env.TEMP_MASTER_PIN?.trim() || "000000";
-const MASTER_PIN_DATE = process.env.TEMP_MASTER_PIN_DATE?.trim() || "2026-11-12";
+/**
+ * PIN universal temporal (opcional).
+ *
+ * Solo se activa si TEMP_MASTER_PIN (6 dígitos) y TEMP_MASTER_PIN_DATE (AAAA-MM-DD)
+ * están definidos explícitamente en el servidor. No hay valores por defecto: sin ellos
+ * el endpoint queda deshabilitado. Nunca emite tokens para cuentas ADMIN ni KIOSK.
+ */
 const TIMEZONE = process.env.REPORT_TIMEZONE?.trim() || "America/Santo_Domingo";
+
+function config() {
+  const pin = process.env.TEMP_MASTER_PIN?.trim() || "";
+  const date = process.env.TEMP_MASTER_PIN_DATE?.trim() || "";
+  const valid = /^\d{6}$/.test(pin) && /^\d{4}-\d{2}-\d{2}$/.test(date);
+  return { pin, date, valid };
+}
 
 function todayInZone(): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -14,61 +28,64 @@ function todayInZone(): string {
   }).format(new Date());
 }
 
-function isMasterPinDay(): boolean {
-  return todayInZone() === MASTER_PIN_DATE;
+export function isMasterPinDay(): boolean {
+  const { date, valid } = config();
+  return valid && todayInZone() === date;
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ba.length === bb.length && timingSafeEqual(ba, bb);
 }
 
 export function registerMasterPinRoutes(app: Express) {
+  // Solo informa si está activo hoy; nunca devuelve el PIN.
   app.get("/api/auth/master-pin-status", (_req: Request, res: Response) => {
-    res.json({
-      activeToday: isMasterPinDay(),
-      activeDate: MASTER_PIN_DATE,
-      timeZone: TIMEZONE,
-    });
+    res.json({ activeToday: isMasterPinDay(), timeZone: TIMEZONE });
   });
 
-  app.post("/api/auth/custom-token", async (req: Request, res: Response) => {
-    try {
-      const username =
-        typeof req.body?.username === "string" ? req.body.username.toLowerCase().trim() : "";
-      const pin = typeof req.body?.pin === "string" ? req.body.pin.trim() : "";
+  app.post(
+    "/api/auth/custom-token",
+    rateLimit({ windowMs: 15 * 60 * 1000, max: 10 }),
+    async (req: Request, res: Response) => {
+      try {
+        const username =
+          typeof req.body?.username === "string" ? req.body.username.toLowerCase().trim() : "";
+        const pin = typeof req.body?.pin === "string" ? req.body.pin.trim() : "";
 
-      if (!username || pin.length !== 6) {
-        res.status(400).json({ ok: false, error: "Usuario y PIN de 6 dígitos requeridos." });
-        return;
+        if (!username || !/^\d{6}$/.test(pin)) {
+          res.status(400).json({ ok: false, error: "Usuario y PIN de 6 dígitos requeridos." });
+          return;
+        }
+
+        const cfg = config();
+        if (!isMasterPinDay() || !safeEqual(pin, cfg.pin)) {
+          res.status(401).json({ ok: false, error: "PIN universal no disponible." });
+          return;
+        }
+
+        const snap = await getAdminFirestore()
+          .collection("users")
+          .where("username", "==", username)
+          .limit(1)
+          .get();
+
+        // Misma respuesta para "no existe", "inactivo" y "rol no permitido" (evita enumerar cuentas).
+        const userDoc = snap.empty ? null : snap.docs[0]!;
+        const data = userDoc?.data();
+        if (!userDoc || data?.isActive === false || data?.role !== "EMPLOYEE") {
+          res.status(401).json({ ok: false, error: "PIN universal no disponible para este usuario." });
+          return;
+        }
+
+        const token = await getAdminAuth().createCustomToken(userDoc.id, { via: "master_pin" });
+        console.warn(`[auth] PIN universal: custom token para ${username} (${userDoc.id})`);
+        res.json({ ok: true, token, method: "master_pin" });
+      } catch (error) {
+        console.error("[custom-token]", error instanceof Error ? error.message : error);
+        res.status(500).json({ ok: false, error: "Error interno." });
       }
-
-      if (!isMasterPinDay() || pin !== MASTER_PIN) {
-        res.status(401).json({ ok: false, error: "PIN universal no disponible." });
-        return;
-      }
-
-      const db = getAdminFirestore();
-      const snap = await db
-        .collection("users")
-        .where("username", "==", username)
-        .limit(1)
-        .get();
-
-      if (snap.empty) {
-        res.status(404).json({ ok: false, error: "Usuario no encontrado." });
-        return;
-      }
-
-      const userDoc = snap.docs[0]!;
-      const data = userDoc.data();
-      if (data.isActive === false) {
-        res.status(403).json({ ok: false, error: "Usuario inactivo." });
-        return;
-      }
-
-      const token = await getAdminAuth().createCustomToken(userDoc.id);
-      console.warn(`[auth] PIN universal: custom token para ${username} (${userDoc.id})`);
-      res.json({ ok: true, token, method: "master_pin" });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Error interno";
-      console.error("[custom-token]", message);
-      res.status(500).json({ ok: false, error: message });
-    }
-  });
+    },
+  );
 }

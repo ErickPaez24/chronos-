@@ -7,6 +7,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/AuthProvider';
 import { auth, db, secondaryAuth } from '../lib/firebase';
+import { authFetch } from '../lib/api';
 import { signOut, createUserWithEmailAndPassword, updatePassword } from 'firebase/auth';
 import { collection, query, orderBy, onSnapshot, addDoc, serverTimestamp, setDoc, doc, where } from 'firebase/firestore';
 import { startOfDay, endOfDay, startOfWeek, endOfWeek, format, differenceInMinutes, differenceInHours } from 'date-fns';
@@ -391,6 +392,8 @@ function EmpleadosTab() {
 
         const email = `${username.toLowerCase().trim()}@chronosabc.com`;
         const { user: newAuthUser } = await createUserWithEmailAndPassword(secondaryAuth, email, pin);
+        // La sesión secundaria solo sirve para crear la cuenta; no dejarla abierta.
+        await signOut(secondaryAuth).catch(() => undefined);
         
         await setDoc(doc(db, 'users', newAuthUser.uid), {
           username: username.toLowerCase().trim(),
@@ -1020,7 +1023,7 @@ function ReporteDiarioTab() {
     setSending(true);
     setNotice(null);
     try {
-      const res = await fetch('/api/send-attendance-report', { method: 'POST' });
+      const res = await authFetch('/api/send-attendance-report', { method: 'POST' });
       const data = (await res.json()) as {
         ok: boolean;
         message?: string;
@@ -1110,22 +1113,23 @@ function ConfiguracionTab() {
     e.preventDefault();
     if (!user) return;
     if (newPassword !== confirmPassword) {
-      alert("Las contraseñas no coinciden");
+      alert("Los PIN no coinciden");
       return;
     }
-    if (newPassword.length < 6) {
-      alert("La contraseña debe tener al menos 6 caracteres");
+    // El login solo acepta PIN de 6 dígitos: otra contraseña dejaría la cuenta sin poder entrar.
+    if (!/^\d{6}$/.test(newPassword)) {
+      alert("El PIN debe ser exactamente de 6 dígitos numéricos.");
       return;
     }
     setLoading(true);
     try {
       await updatePassword(user, newPassword);
-      alert("Contraseña actualizada con éxito");
+      alert("PIN actualizado con éxito");
       setNewPassword('');
       setConfirmPassword('');
     } catch (err: any) {
       if (err.code === 'auth/requires-recent-login') {
-        alert("Por seguridad, debes cerrar sesión y volver a entrar para cambiar tu contraseña.");
+        alert("Por seguridad, debes cerrar sesión y volver a entrar para cambiar tu PIN.");
       } else {
         alert("Error: " + err.message);
       }
@@ -1138,26 +1142,30 @@ function ConfiguracionTab() {
     <div className="space-y-8 max-w-4xl">
       <div className="bg-white rounded-2xl shadow-sm border border-neutral-200 overflow-hidden">
         <div className="px-6 py-5 border-b border-neutral-100">
-          <h3 className="font-semibold text-lg text-neutral-900">Cambiar Contraseña</h3>
-          <p className="text-sm text-neutral-500 mt-1">Actualiza tu contraseña de acceso administrador.</p>
+          <h3 className="font-semibold text-lg text-neutral-900">Cambiar PIN</h3>
+          <p className="text-sm text-neutral-500 mt-1">Actualiza tu PIN de acceso (6 dígitos).</p>
         </div>
         <form onSubmit={handlePasswordChange} className="p-6 space-y-4">
           <div>
-            <label className="block text-sm font-medium text-neutral-700 mb-1">Nueva Contraseña</label>
+            <label className="block text-sm font-medium text-neutral-700 mb-1">Nuevo PIN</label>
             <input 
               type="password" 
+              inputMode="numeric"
+              maxLength={6}
               value={newPassword}
-              onChange={e => setNewPassword(e.target.value)}
+              onChange={e => setNewPassword(e.target.value.replace(/\D/g, ''))}
               className="w-full max-w-sm px-3 py-2 bg-neutral-50 border border-neutral-200 rounded-lg focus:ring-2 focus:ring-indigo-600/20 focus:border-indigo-600 outline-none transition-colors"
               required
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-neutral-700 mb-1">Confirmar Contraseña</label>
+            <label className="block text-sm font-medium text-neutral-700 mb-1">Confirmar PIN</label>
             <input 
               type="password" 
+              inputMode="numeric"
+              maxLength={6}
               value={confirmPassword}
-              onChange={e => setConfirmPassword(e.target.value)}
+              onChange={e => setConfirmPassword(e.target.value.replace(/\D/g, ''))}
               className="w-full max-w-sm px-3 py-2 bg-neutral-50 border border-neutral-200 rounded-lg focus:ring-2 focus:ring-indigo-600/20 focus:border-indigo-600 outline-none transition-colors"
               required
             />
@@ -1167,7 +1175,7 @@ function ConfiguracionTab() {
             disabled={loading}
             className="px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition-colors disabled:opacity-50"
           >
-            {loading ? 'Actualizando...' : 'Actualizar Contraseña'}
+            {loading ? 'Actualizando...' : 'Actualizar PIN'}
           </button>
         </form>
       </div>

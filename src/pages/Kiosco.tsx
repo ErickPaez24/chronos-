@@ -4,8 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/AuthProvider';
 import { db, secondaryAuth } from '../lib/firebase';
 import { collection, query, addDoc, serverTimestamp, getDocs, where, orderBy, onSnapshot } from 'firebase/firestore';
-import { signInWithEmailAndPassword } from 'firebase/auth';
-import { checkMasterPinForUser, masterPinStatus } from '../lib/masterPinAuth';
+import { signInWithCustomToken, signInWithEmailAndPassword, signOut } from 'firebase/auth';
+import { fetchMasterPinActive, requestMasterPinToken } from '../lib/masterPinAuth';
 
 declare global {
   interface Window {
@@ -35,7 +35,11 @@ export default function Kiosco() {
     const d = new Date();
     return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
   });
-  const pinStatus = masterPinStatus();
+  const [masterPinActive, setMasterPinActive] = useState(false);
+
+  useEffect(() => {
+    void fetchMasterPinActive().then(setMasterPinActive);
+  }, []);
 
   useEffect(() => {
     // Kiosco no requiere login de administrador para ser usado en dispositivos dedicados.
@@ -336,17 +340,19 @@ export default function Kiosco() {
     
     setStatus('loading');
     try {
-      const pinCheck = checkMasterPinForUser(employee, pin);
-      if (pinCheck.ok && pinCheck.method === 'master_pin') {
-        await registerPunch(employee.id, employee.name);
-        return;
-      }
-      if (pinCheck.ok === false && pinCheck.reason.includes('solo está activo')) {
-        throw new Error(pinCheck.reason);
-      }
-
+      // Verifica el PIN del empleado en una instancia de Auth separada (no toca la sesión del kiosco).
       const email = `${employee.username}@chronosabc.com`;
-      await signInWithEmailAndPassword(secondaryAuth, email, pin);
+      try {
+        await signInWithEmailAndPassword(secondaryAuth, email, pin);
+      } catch (err) {
+        // PIN universal temporal: solo si el servidor lo acepta para este empleado.
+        const token = masterPinActive ? await requestMasterPinToken(employee.username, pin) : null;
+        if (!token) throw err;
+        const cred = await signInWithCustomToken(secondaryAuth, token);
+        if (cred.user.uid !== employee.id) throw err;
+      } finally {
+        void signOut(secondaryAuth).catch(() => undefined);
+      }
       await registerPunch(employee.id, employee.name);
     } catch (err: any) {
       setStatus('error');
@@ -371,12 +377,8 @@ export default function Kiosco() {
               {step === 'biometric' && `Hola ${employee?.name}, usa tu huella`}
               {step === 'pin' && 'Ingresa tu PIN de seguridad'}
             </p>
-            {pinStatus.activeToday ? (
-              <p className="text-xs text-emerald-600 mt-2">PIN universal <strong>000000</strong> activo hoy.</p>
-            ) : (
-              <p className="text-xs text-sky-600 mt-2">
-                PIN <strong>000000</strong> disponible el {pinStatus.activeDate}.
-              </p>
+            {masterPinActive && step === 'pin' && (
+              <p className="text-xs text-emerald-600 mt-2">Hoy está activo el PIN universal temporal.</p>
             )}
           </div>
 

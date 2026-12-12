@@ -21,6 +21,7 @@ import { getAdminFirestore } from "./firebaseAdmin.ts";
 const TIMEZONE = process.env.REPORT_TIMEZONE?.trim() || "America/Santo_Domingo";
 const VALID_TYPES = ["ENTRADA", "SALIDA", "ALMUERZO_IN", "ALMUERZO_OUT"];
 const MAX_BATCH = 500;
+const PLACEHOLDER_KEYS = new Set(["cambia-esta-clave-larga", "changeme"]);
 
 function getSequence(): string[] {
   const raw = (process.env.CLOCK_SEQUENCE || "ENTRADA,SALIDA")
@@ -38,8 +39,11 @@ function safeEqual(a: string, b: string): boolean {
 
 function requireApiKey(req: Request, res: Response, next: NextFunction) {
   const expected = process.env.CLOCK_API_KEY?.trim();
-  if (!expected) {
-    res.status(503).json({ ok: false, error: "Ingesta del reloj deshabilitada (falta CLOCK_API_KEY)." });
+  if (!expected || expected.length < 24 || PLACEHOLDER_KEYS.has(expected)) {
+    res.status(503).json({
+      ok: false,
+      error: "Ingesta del reloj deshabilitada (CLOCK_API_KEY falta, es el valor de ejemplo o tiene menos de 24 caracteres).",
+    });
     return;
   }
   const given = typeof req.headers["x-api-key"] === "string" ? req.headers["x-api-key"] : "";

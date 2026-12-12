@@ -9,7 +9,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "create-account": "tsx src/server/scripts/createAccount.ts",
+    "test:rules": "npx -y firebase-tools@15 emulators:exec --only firestore --project demo-chronos --config firebase.test.json \"node tests/firestore.rules.test.mjs\"",
+    "deploy:rules": "npx -y firebase-tools@15 deploy --only firestore:rules --project gen-lang-client-0801522147"
   },
   "dependencies": {
     "@google-cloud/firestore": "^9.4.1",
@@ -36,6 +39,7 @@
   },
   "devDependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@firebase/rules-unit-testing": "^5.0.2",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/node-cron": "^3.0.11",

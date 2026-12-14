@@ -1,9 +1,15 @@
-name: Daily Attendance Report (9:00 AM)
+name: Attendance Reports (AM & PM)
 
 on:
   schedule:
-    # 13:00 UTC = 09:00 AM hora de República Dominicana (UTC-4)
-    - cron: '0 13 * * *'
+    # 12:15 UTC = 08:15 AM hora de República Dominicana (UTC-4), Lunes a Viernes
+    - cron: '15 12 * * 1-5'
+    # 22:00 UTC = 06:00 PM hora de República Dominicana (UTC-4), Lunes a Viernes
+    - cron: '0 22 * * 1-5'
+    # 13:15 UTC = 09:15 AM hora de República Dominicana (UTC-4), Sábados
+    - cron: '15 13 * * 6'
+    # 17:15 UTC = 01:15 PM hora de República Dominicana (UTC-4), Sábados
+    - cron: '15 17 * * 6'
   workflow_dispatch:
 
 jobs:
@@ -35,4 +41,5 @@ jobs:
           REPORT_EMAIL_TO: ${{ secrets.REPORT_EMAIL_TO }}
           REPORT_TIMEZONE: ${{ secrets.REPORT_TIMEZONE }}
           PUNCTUAL_TIME_LIMIT: ${{ secrets.PUNCTUAL_TIME_LIMIT }}
+          SATURDAY_PUNCTUAL_TIME_LIMIT: ${{ secrets.SATURDAY_PUNCTUAL_TIME_LIMIT }}
         run: npx tsx src/server/scripts/sendAttendanceCron.ts

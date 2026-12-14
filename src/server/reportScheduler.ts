@@ -1,14 +1,19 @@
 import cron, { type ScheduledTask } from "node-cron";
-import { getCronExpression } from "./config/reportEnv.ts";
+import {
+  getCronExpression,
+  getReportCronSchedules,
+  getReportTimezone,
+  isInternalSchedulerDisabled,
+} from "./config/reportEnv.ts";
 import { sendDailyAttendanceReport } from "./services/attendanceReportService.ts";
 
-let scheduledTask: ScheduledTask | null = null;
+let scheduledTasks: ScheduledTask[] = [];
 let lastRunError: string | null = null;
 let lastRunAt: Date | null = null;
 
 export function getReportSchedulerStatus() {
   return {
-    running: Boolean(scheduledTask),
+    running: scheduledTasks.length > 0,
     cron: getCronExpression(),
     lastRunAt: lastRunAt?.toISOString() ?? null,
     lastRunError,
@@ -28,27 +33,38 @@ async function runScheduledReport(): Promise<void> {
 }
 
 export function startReportScheduler(): void {
-  if (scheduledTask) return;
+  if (scheduledTasks.length > 0) return;
 
-  const expression = getCronExpression();
-  if (!cron.validate(expression)) {
-    throw new Error(`Expresión cron inválida: ${expression}`);
+  if (isInternalSchedulerDisabled()) {
+    console.log("[reportScheduler] Deshabilitado por DISABLE_INTERNAL_SCHEDULER=true");
+    return;
   }
 
-  scheduledTask = cron.schedule(
-    expression,
-    () => {
-      void runScheduledReport();
-    },
-    {
-      timezone: process.env.REPORT_TIMEZONE?.trim() || "America/Santo_Domingo",
-    },
+  const expressions = getReportCronSchedules();
+  const timezone = getReportTimezone();
+
+  for (const expression of expressions) {
+    if (!cron.validate(expression)) {
+      throw new Error(`Expresión cron inválida: ${expression}`);
+    }
+  }
+
+  scheduledTasks = expressions.map((expression) =>
+    cron.schedule(
+      expression,
+      () => {
+        void runScheduledReport();
+      },
+      { timezone },
+    ),
   );
 
-  console.log(`[reportScheduler] Programado: "${expression}"`);
+  console.log(`[reportScheduler] Programado (${timezone}): ${expressions.join(" | ")}`);
 }
 
 export function stopReportScheduler(): void {
-  scheduledTask?.stop();
-  scheduledTask = null;
+  for (const task of scheduledTasks) {
+    task.stop();
+  }
+  scheduledTasks = [];
 }

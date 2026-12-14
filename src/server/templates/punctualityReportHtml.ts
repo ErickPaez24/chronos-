@@ -8,12 +8,14 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function renderRows(
+function renderOnTimeRows(
   rows: AttendanceReportPayload["onTime"],
+  includeExit: boolean,
   emptyMessage: string,
 ): string {
+  const colSpan = includeExit ? 4 : 3;
   if (rows.length === 0) {
-    return `<tr><td colspan="3" style="padding:12px;color:#64748b;text-align:center;">${emptyMessage}</td></tr>`;
+    return `<tr><td colspan="${colSpan}" style="padding:12px;color:#64748b;text-align:center;">${emptyMessage}</td></tr>`;
   }
   return rows
     .map(
@@ -22,13 +24,37 @@ function renderRows(
       <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;">${escapeHtml(r.name)}</td>
       <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;">${escapeHtml(r.roleOrUsername)}</td>
       <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;">${escapeHtml(r.entryTimeLabel)}</td>
+      ${
+        includeExit
+          ? `<td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;">${escapeHtml(r.exitTimeLabel ?? "Sin registro")}</td>`
+          : ""
+      }
     </tr>`,
     )
     .join("");
 }
 
 export function buildPunctualityReportHtml(data: AttendanceReportPayload): string {
-  const { summary, onTime, late, absent, dateLabel, punctualLimitLabel, generatedAtLabel } = data;
+  const {
+    reportPeriod,
+    cutoffLabel,
+    summary,
+    onTime,
+    late,
+    absent,
+    dateLabel,
+    punctualLimitLabel,
+    generatedAtLabel,
+  } = data;
+
+  const isEvening = reportPeriod === "evening";
+  const headerTitle = isEvening
+    ? `Reporte de Jornada y Salidas — ${cutoffLabel}`
+    : `Reporte Diario de Puntualidad y Asistencia — ${cutoffLabel}`;
+  const absentLabel = isEvening
+    ? "Sin registro de entrada"
+    : `Sin registro antes de las ${cutoffLabel}`;
+  const lateColSpan = isEvening ? 4 : 3;
 
   return `<!DOCTYPE html>
 <html lang="es">
@@ -45,7 +71,7 @@ export function buildPunctualityReportHtml(data: AttendanceReportPayload): strin
           <tr>
             <td style="background:linear-gradient(135deg,#0f766e 0%,#115e59 100%);padding:28px 24px;color:#ffffff;">
               <div style="font-size:13px;opacity:0.9;text-transform:uppercase;letter-spacing:0.06em;">Chronos · Kiosko</div>
-              <h1 style="margin:12px 0 8px;font-size:22px;font-weight:700;line-height:1.3;">Reporte Diario de Puntualidad y Asistencia — 8:15 AM</h1>
+              <h1 style="margin:12px 0 8px;font-size:22px;font-weight:700;line-height:1.3;">${escapeHtml(headerTitle)}</h1>
               <p style="margin:0;font-size:15px;opacity:0.95;">${escapeHtml(dateLabel)}</p>
               <p style="margin:8px 0 0;font-size:12px;opacity:0.85;">Hora límite puntual: ${escapeHtml(punctualLimitLabel)} · Generado: ${escapeHtml(generatedAtLabel)}</p>
             </td>
@@ -85,10 +111,11 @@ export function buildPunctualityReportHtml(data: AttendanceReportPayload): strin
                     <th align="left" style="padding:10px 12px;">Nombre</th>
                     <th align="left" style="padding:10px 12px;">Cargo / Usuario</th>
                     <th align="left" style="padding:10px 12px;">Hora de entrada</th>
+                    ${isEvening ? `<th align="left" style="padding:10px 12px;">Hora de salida</th>` : ""}
                   </tr>
                 </thead>
                 <tbody>
-                  ${renderRows(onTime, "Nadie registró entrada puntual hoy.")}
+                  ${renderOnTimeRows(onTime, isEvening, "Nadie registró entrada puntual hoy.")}
                 </tbody>
               </table>
             </td>
@@ -102,12 +129,13 @@ export function buildPunctualityReportHtml(data: AttendanceReportPayload): strin
                     <th align="left" style="padding:10px 12px;">Nombre</th>
                     <th align="left" style="padding:10px 12px;">Cargo / Usuario</th>
                     <th align="left" style="padding:10px 12px;">Estado / Hora</th>
+                    ${isEvening ? `<th align="left" style="padding:10px 12px;">Hora de salida</th>` : ""}
                   </tr>
                 </thead>
                 <tbody>
                   ${
                     [...late, ...absent].length === 0
-                      ? `<tr><td colspan="3" style="padding:12px;color:#64748b;text-align:center;">Sin tardanzas ni ausencias registradas.</td></tr>`
+                      ? `<tr><td colspan="${lateColSpan}" style="padding:12px;color:#64748b;text-align:center;">Sin tardanzas ni ausencias registradas.</td></tr>`
                       : [
                           ...late.map(
                             (r) => `
@@ -115,6 +143,7 @@ export function buildPunctualityReportHtml(data: AttendanceReportPayload): strin
                       <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;">${escapeHtml(r.name)}</td>
                       <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;">${escapeHtml(r.roleOrUsername)}</td>
                       <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#c2410c;">Tarde — ${escapeHtml(r.entryTimeLabel)}</td>
+                      ${isEvening ? `<td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;">${escapeHtml(r.exitTimeLabel ?? "Sin registro")}</td>` : ""}
                     </tr>`,
                           ),
                           ...absent.map(
@@ -122,7 +151,8 @@ export function buildPunctualityReportHtml(data: AttendanceReportPayload): strin
                     <tr>
                       <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;">${escapeHtml(r.name)}</td>
                       <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;">${escapeHtml(r.roleOrUsername)}</td>
-                      <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#b91c1c;">Sin registro antes de las 8:15 AM</td>
+                      <td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;color:#b91c1c;">${escapeHtml(absentLabel)}</td>
+                      ${isEvening ? `<td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;">${escapeHtml(r.exitTimeLabel ?? "—")}</td>` : ""}
                     </tr>`,
                           ),
                         ].join("")

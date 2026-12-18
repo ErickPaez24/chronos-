@@ -1,15 +1,7 @@
-name: Attendance Reports (AM & PM)
+name: Attendance Report (8:15 AM)
 
 on:
-  schedule:
-    # 12:15 UTC = 08:15 AM hora de República Dominicana (UTC-4), Lunes a Viernes
-    - cron: '15 12 * * 1-5'
-    # 22:00 UTC = 06:00 PM hora de República Dominicana (UTC-4), Lunes a Viernes
-    - cron: '0 22 * * 1-5'
-    # 13:15 UTC = 09:15 AM hora de República Dominicana (UTC-4), Sábados
-    - cron: '15 13 * * 6'
-    # 17:15 UTC = 01:15 PM hora de República Dominicana (UTC-4), Sábados
-    - cron: '15 17 * * 6'
+  # Sin horarios automáticos: el envío diario (8:15 AM, lunes a sábado) lo lanza una tarea programada externa.
   workflow_dispatch:
 
 jobs:

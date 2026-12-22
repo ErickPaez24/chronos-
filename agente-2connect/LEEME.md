@@ -38,7 +38,7 @@ El agente toma las huellas nuevas en máximo 5 minutos.
 ## Archivos en `C:\ChronosAgente`
 | Archivo | Para qué |
 |---|---|
-| `config.json` | URL del servidor, clave, puntaje mínimo (`matchThreshold`, 60 por defecto) |
+| `config.json` | URL del servidor, clave, puntaje mínimo (`matchThreshold`, 70 por defecto) |
 | `agente.log` | Registro de todo lo que pasa (ponches, errores) |
 | `plantillas.json` | Copia local de las huellas (para funcionar sin internet) |
 | `pendientes.json` | Ponches aún no enviados |
